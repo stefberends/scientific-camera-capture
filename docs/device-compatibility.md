@@ -7,7 +7,8 @@
 | macOS arm64 / simulator | local arm64 validation outstanding; CI logs actual runner architecture | SEE CI |
 | Aravis 0.8 GI runtime / either architecture | upstream example/docs reviewed; local GI absent | BINDING EXECUTION NOT TESTED |
 | IDS U3-38L1XLS-C Rev. 1.2 / Intel or arm64 macOS | no physical device/native runtime | NOT HARDWARE VERIFIED |
-| IDS grouped 10/12-bit conversion | independent golden fixtures absent | DISABLED |
+| IDS BayerRG12g24IDS conversion | synthetic fixtures compared sample by sample against IDS peak IPL | SOFTWARE TESTED |
+| IDS BayerRG10g40IDS conversion | independent fixtures absent | RAW ONLY |
 | Another GenICam camera model/manufacturer | no device available | NOT TESTED |
 
 The saved simulator reports do not establish USB bandwidth, reference-camera support,
@@ -30,8 +31,8 @@ Run separately on Intel and Apple Silicon before claiming both:
 6. Test software triggering, idle/free-run transitions, external trigger sources and edges.
 7. Compare sync/async USB mode with identical settings; no mode is presumed superior.
 8. Unplug/replug during streaming/recording; check errors, cleanup, rediscovery and repair.
-9. Obtain independent IDS reference fixtures and prove unpacking/CFA orientation before enabling
-   vendor conversion. Repeat functional checks with another manufacturer before broad claims.
+9. Verify CFA orientation and sample values against IDS peak IPL using physical camera data.
+   Repeat functional checks with another manufacturer before broad claims.
 
 ```sh
 SCICAM_CAMERA_ID='aravis:<discovered-id>' pytest --run-hardware -m hardware

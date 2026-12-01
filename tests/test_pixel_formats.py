@@ -5,7 +5,11 @@ import pytest
 import tifffile
 
 from scientific_camera import CameraConfiguration, Frame, FrameMetadata
-from scientific_camera.errors import ConfigurationError, UnsupportedFeatureError
+from scientific_camera.errors import (
+    ConfigurationError,
+    IncompleteFrameError,
+    UnsupportedFeatureError,
+)
 from scientific_camera.pixels.demosaic import demosaic_rggb
 from scientific_camera.pixels.export import export_frame
 from scientific_camera.pixels.registry import lookup
@@ -45,6 +49,44 @@ def test_packed_rows_padding_and_roundtrip(bits, name, group):
     np.testing.assert_array_equal(result, values)
 
 
+def test_ids_grouped_bayer_matches_sdk_golden_vector_and_exports(tmp_path):
+    # IDS peak IPL 1.18.0 ConvertTo(BayerRG12) readback for these two rows, checked
+    # independently of the library decoder. Each row has two transport padding bytes.
+    payload = bytes.fromhex("00 12 31 ab ff fc e1 e2 00 88 02 55 aa 5a e3 e4")
+    expected = [[1, 0x123, 0xABC, 4095], [2, 0x880, 0x55A, 0xAA5]]
+    source = frame(payload, "BayerRG12g24IDS", 4, 2)
+    source = Frame(
+        replace(source.metadata, pixel_format_code=0x40000011, chunks={"image_padding": [2, 0]}),
+        payload,
+    )
+    pixels = decode(source)
+    assert pixels.dtype == np.uint16 and pixels.flags.owndata
+    assert pixels.tolist() == expected
+    assert lookup("BayerRG12g24IDS").cfa == "RGGB"
+    unpacked_path, _ = export_frame(source, tmp_path / "ids.tiff", format="tiff")
+    np.testing.assert_array_equal(tifffile.imread(unpacked_path), pixels)
+
+
+@pytest.mark.parametrize(
+    "changes,error",
+    [
+        ({"width": 3}, UnsupportedFeatureError),
+        ({"height": 0}, ConfigurationError),
+        ({"stride": 7}, ConfigurationError),
+        ({"chunks": {"image_padding": [1, 0]}, "stride": 8}, ConfigurationError),
+        ({"chunks": {"image_padding": [-2, 0]}}, ConfigurationError),
+        ({"chunks": {"image_padding": [0, 1]}}, UnsupportedFeatureError),
+        ({"chunks": {"raw_payload_includes_chunks": True}}, UnsupportedFeatureError),
+        ({"pixel_format_code": 0x010C0059}, UnsupportedFeatureError),
+        ({"status": "incomplete"}, IncompleteFrameError),
+    ],
+)
+def test_ids_grouped_bayer_rejects_unverified_frames(changes, error):
+    source = frame(bytes.fromhex("00 12 31 ab ff fc"), "BayerRG12g24IDS", 4)
+    with pytest.raises(error):
+        decode(Frame(replace(source.metadata, **changes), source.payload))
+
+
 def test_unpack_mono16_padding_and_reject_ambiguous_layouts(tmp_path):
     source = frame(b"\x00\x00\xff\xffxx\x34\x12\x78\x56xx", "Mono16", 2, 2, 6)
     assert decode(source).tolist() == [[0, 65535], [0x1234, 0x5678]]
@@ -54,7 +96,7 @@ def test_unpack_mono16_padding_and_reject_ambiguous_layouts(tmp_path):
         decode(frame(b"short", "Mono16", 5))
     with pytest.raises(UnsupportedFeatureError):
         decode(frame(b"123", "BayerRG10p", 2))
-    for name in ("UnknownVendor", "BayerRG10g40IDS", "BayerRG12g24IDS"):
+    for name in ("UnknownVendor", "BayerRG10g40IDS"):
         opaque = frame(b"arbitrary original bytes", name, 2)
         assert not lookup(name).decodable
         files = export_frame(opaque, tmp_path / name)
@@ -79,11 +121,12 @@ def test_demosaic_orientation_dynamic_range_and_export(tmp_path):
     assert np.all(rgb[:, :, 0] == 240)
 
 
-def test_preview_is_independent(manager, tmp_path):
+@pytest.mark.parametrize("pixel_format", ["BayerRG8", "BayerRG12g24IDS"])
+def test_preview_is_independent(manager, tmp_path, pixel_format):
     import time
 
     with manager.open("simulated") as camera:
-        camera.configure(CameraConfiguration(pixel_format="BayerRG8"))
+        camera.configure(CameraConfiguration(pixel_format=pixel_format))
         with camera.start_stream() as stream, stream.start_recording(tmp_path / "preview.scc"):
             with stream.start_preview(max_dimension=16) as preview:
                 deadline = time.monotonic() + 3

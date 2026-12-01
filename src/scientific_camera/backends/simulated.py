@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 from ..capabilities import negotiate
 from ..errors import CameraDisconnectedError, ConfigurationError, UnsupportedFeatureError
+from ..pixels.registry import lookup
 from ..types import (
     CameraCapabilities,
     CameraConfiguration,
@@ -89,7 +90,14 @@ class SimulatedDevice:
 
     def capabilities(self) -> CameraCapabilities:
         return CameraCapabilities(
-            pixel_formats=("Mono8", "Mono16", "BayerRG8", "BayerRG10p", "BayerRG12p"),
+            pixel_formats=(
+                "Mono8",
+                "Mono16",
+                "BayerRG8",
+                "BayerRG10p",
+                "BayerRG12p",
+                "BayerRG12g24IDS",
+            ),
             width=NumericRange(2, 4096, 2, "pixels"),
             height=NumericRange(2, 4096, 2, "pixels"),
             offset_x=NumericRange(0, 4094, 2, "pixels"),
@@ -125,8 +133,6 @@ class SimulatedDevice:
         assert candidate.width is not None and candidate.height is not None
         assert candidate.offset_x is not None and candidate.offset_y is not None
         assert candidate.pixel_format is not None
-        from ..pixels.registry import lookup
-
         lookup(candidate.pixel_format).row_bytes(candidate.width)
         if candidate.acquisition_mode != "Continuous":
             raise UnsupportedFeatureError("simulator supports Continuous acquisition")
@@ -162,8 +168,6 @@ class SimulatedDevice:
         if name == "PayloadSize":
             c = self.configuration
             assert c.width is not None and c.height is not None and c.pixel_format is not None
-            from ..pixels.registry import lookup
-
             return lookup(c.pixel_format).row_bytes(c.width) * c.height
         if name == "DeviceSerialNumber":
             return self.info.serial
@@ -243,6 +247,10 @@ class SimulatedDevice:
                 samples * bits // 8, "little"
             )
             count = c.width * c.height * bits // 8
+        if c.pixel_format == "BayerRG12g24IDS":
+            first, second = i % 4096, (i + 1) % 4096
+            block = bytes((first >> 4, second >> 4, (first & 15) | ((second & 15) << 4)))
+            count = c.width * c.height * 3 // 2
         payload = (block * ((count + len(block) - 1) // len(block)))[:count]
         receipt = time.monotonic_ns()
         incomplete = self.options.incomplete_every and (i + 1) % self.options.incomplete_every == 0
@@ -258,6 +266,9 @@ class SimulatedDevice:
                 len(payload) // c.height,
                 len(payload),
                 c.pixel_format,
+                pixel_format_code=lookup(c.pixel_format).code
+                if c.pixel_format == "BayerRG12g24IDS"
+                else None,
                 device_timestamp=round(i * 1_000_000 / c.frame_rate)
                 if self.options.timestamps
                 else None,

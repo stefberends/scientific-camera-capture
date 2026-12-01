@@ -1,4 +1,4 @@
-"""Explicit PFNC layout registry. Unknown/vendor formats remain opaque RAW."""
+"""Explicit PFNC and IDS layout registry. Unknown formats remain opaque RAW."""
 
 from dataclasses import dataclass
 
@@ -31,7 +31,7 @@ _formats = {
         PixelFormat("BayerRG10p", 0x010A0058, 10, "p10lsb", "RGGB", True, 4, 5),
         PixelFormat("BayerRG12p", 0x010C0059, 12, "p12lsb", "RGGB", True, 2, 3),
         PixelFormat("BayerRG10g40IDS", None, 10, "vendor_grouped_lsb", "RGGB"),
-        PixelFormat("BayerRG12g24IDS", None, 12, "vendor_grouped_lsb", "RGGB"),
+        PixelFormat("BayerRG12g24IDS", 0x40000011, 12, "ids_rg12g24", "RGGB", True, 2, 3),
     )
 }
 

@@ -14,7 +14,7 @@ import time
 from dataclasses import fields
 from pathlib import Path
 
-from ..capabilities import negotiate
+from ..capabilities import SAMPLING_NODES, negotiate
 from ..errors import (
     BackendUnavailableError,
     CameraDisconnectedError,
@@ -46,6 +46,7 @@ FEATURES = {
     "trigger_source": "TriggerSource",
     "trigger_selector": "TriggerSelector",
     "trigger_activation": "TriggerActivation",
+    **SAMPLING_NODES,
 }
 
 
@@ -149,6 +150,7 @@ class AravisDevice:
         self._stream = None
         self._closed = False
         self._index = 0
+        self._pixel_format_code: int | None = None
         self._transport_stats = {
             "device_reported_losses": None,
             "transport_reported_losses": None,
@@ -256,12 +258,14 @@ class AravisDevice:
     def configure(self, config: CameraConfiguration) -> CameraConfiguration:
         if self._stream or self._closed:
             raise ConfigurationError("native configuration requires an open idle camera")
-        requested = {
-            f.name: getattr(config, f.name)
-            for f in fields(config)
-            if getattr(config, f.name) is not None
-            and getattr(config, f.name) != getattr(self.configuration, f.name)
-        }
+        requested = {}
+        for item in fields(config):
+            name, value = item.name, getattr(config, item.name)
+            current = getattr(self.configuration, name)
+            if value is not None and (
+                value != current or (name in SAMPLING_NODES and type(value) is not type(current))
+            ):
+                requested[name] = value
         negotiate(self.configuration, CameraConfiguration(**requested), self.capabilities())
         for field, value in requested.items():
             if field == "gain_unit":
@@ -287,7 +291,11 @@ class AravisDevice:
                 if field == "gain_unit":
                     continue
                 name, value = FEATURES[field], requested[field]
-                if field in ("width", "height", "offset_x", "offset_y"):
+                if field in ("reverse_x", "reverse_y"):
+                    self.device.set_boolean_feature_value(name, value)
+                elif (
+                    field in ("width", "height", "offset_x", "offset_y") or field in SAMPLING_NODES
+                ):
                     self.device.set_integer_feature_value(name, value)
                 elif field in ("gain", "frame_rate", "exposure_us"):
                     self.device.set_float_feature_value(name, value)
@@ -328,6 +336,7 @@ class AravisDevice:
                 else self.api.UvUsbMode.ASYNC
             )
         try:
+            self._pixel_format_code = self.camera.get_pixel_format()
             self._transport_lock(1)
             self._stream = self.camera.create_stream(None, None)
             if self._stream is None:
@@ -355,28 +364,43 @@ class AravisDevice:
             if not isinstance(payload, (bytes, bytearray, memoryview, list)):
                 raise BackendUnavailableError(f"unverified GI buffer data type {type(payload)}")
             owned = bytes(payload)
-            success = buffer.get_status() == self.api.BufferStatus.SUCCESS
             config = self.configuration
+            assert config.width is not None and config.height is not None
+            assert config.pixel_format is not None
+            width, height, pixel_format = config.width, config.height, config.pixel_format
+            pixel_format_code = None
+            status = buffer.get_status()
+            complete = status == self.api.BufferStatus.SUCCESS
             chunks = {
                 "aravis_timestamp_ns": buffer.get_timestamp(),
                 "original_device_ticks_available": False,
-                "buffer_status": str(buffer.get_status()),
+                "buffer_status": str(status),
             }
-            if success:
+            if complete:
                 chunks["raw_payload_includes_chunks"] = buffer.has_chunks()
                 chunks["image_padding"] = list(buffer.get_image_padding())
+                width, height = buffer.get_image_width(), buffer.get_image_height()
+                pixel_format_code = buffer.get_image_pixel_format()
+                if (width, height) != (config.width, config.height):
+                    chunks["configured_dimensions"] = [config.width, config.height]
+                    complete = False
+                if pixel_format_code != self._pixel_format_code:
+                    chunks["configured_pixel_format"] = config.pixel_format
+                    chunks["configured_pixel_format_code"] = self._pixel_format_code
+                    pixel_format = f"Unknown(0x{pixel_format_code:08x})"
+                    complete = False
             metadata = FrameMetadata(
                 camera_id=self.info.id,
                 acquisition_index=self._index,
                 device_frame_id=buffer.get_frame_id(),
-                status="complete" if success else "incomplete",
+                status="complete" if complete else "incomplete",
                 host_received_monotonic_ns=receipt,
-                width=config.width,
-                height=config.height,
+                width=width,
+                height=height,
                 stride=None,
                 payload_bytes=len(owned),
-                pixel_format=config.pixel_format,
-                pixel_format_code=buffer.get_image_pixel_format() if success else None,
+                pixel_format=pixel_format,
+                pixel_format_code=pixel_format_code,
                 timestamp_validity="aravis_normalized_ns_device_reliability_unverified",
                 exposure_us=config.exposure_us,
                 gain=config.gain,
