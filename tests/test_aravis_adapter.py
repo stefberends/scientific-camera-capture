@@ -1,3 +1,4 @@
+import sys
 import threading
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -7,6 +8,7 @@ import pytest
 from scientific_camera import CameraConfiguration, CameraInfo
 from scientific_camera.backends.aravis import AravisDevice
 from scientific_camera.errors import ConfigurationError, UnsupportedFeatureError
+from scientific_camera.types import NumericRange
 
 
 class IntegerNode:
@@ -15,6 +17,67 @@ class IntegerNode:
 
 class BooleanNode:
     pass
+
+
+@pytest.mark.parametrize("kind", ["integer", "float"])
+@pytest.mark.parametrize("increment", ["present", "missing", "transport_error"])
+def test_aravis_feature_range_allows_missing_increment(monkeypatch, kind, increment):
+    class FeatureError(Exception):
+        pass
+
+    monkeypatch.setitem(
+        sys.modules, "gi.repository", SimpleNamespace(GLib=SimpleNamespace(Error=FeatureError))
+    )
+    device = object.__new__(AravisDevice)
+    device.api = SimpleNamespace(
+        GcInteger=type("IntegerFeature", (), {}),
+        GcFloat=type("FloatFeature", (), {}),
+        gc_error_quark=lambda: 23,
+        GcError=SimpleNamespace(PROPERTY_NOT_DEFINED=0),
+    )
+    device.device = Mock()
+    node_type = device.api.GcInteger if kind == "integer" else device.api.GcFloat
+    node = node_type()
+    node.get_unit = lambda: "dB"
+    device.device.get_feature.return_value = node
+    getattr(device.device, f"get_{kind}_feature_bounds").return_value = (0, 20)
+    getter = getattr(device.device, f"get_{kind}_feature_increment")
+    getter.return_value = 2
+    error = FeatureError("increment lookup failed")
+    error.matches = Mock(return_value=increment == "missing")
+    if increment != "present":
+        getter.side_effect = error
+
+    if increment == "transport_error":
+        with pytest.raises(FeatureError, match="increment lookup failed"):
+            device._range("Gain")
+    else:
+        step = 2 if increment == "present" else None
+        assert device._range("Gain") == NumericRange(0, 20, step, "dB")
+
+    if increment != "present":
+        error.matches.assert_called_once_with(23, 0)
+
+
+@pytest.mark.parametrize("stop_fails", [False, True])
+def test_aravis_releases_stream_after_stopping_acquisition(stop_fails):
+    device = object.__new__(AravisDevice)
+    device.camera = Mock()
+    device._stream = stream = Mock()
+    device.statistics = Mock()
+    device._transport_lock = Mock()
+    if stop_fails:
+        device.camera.stop_acquisition.side_effect = RuntimeError("acquisition stop failed")
+        with pytest.raises(RuntimeError, match="acquisition stop failed"):
+            device.stop()
+    else:
+        device.stop()
+
+    device.camera.stop_acquisition.assert_called_once_with()
+    device.statistics.assert_called_once_with()
+    stream.stop_thread.assert_not_called()
+    assert device._stream is None
+    device._transport_lock.assert_called_once_with(0)
 
 
 def test_configure_optional_native_sampling_and_orientation():

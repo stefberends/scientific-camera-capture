@@ -212,13 +212,23 @@ class AravisDevice:
         node = self.device.get_feature(name)
         if isinstance(node, self.api.GcInteger):
             low, high = self.device.get_integer_feature_bounds(name)
-            step = self.device.get_integer_feature_increment(name)
+            get_increment = self.device.get_integer_feature_increment
         elif isinstance(node, self.api.GcFloat):
             low, high = self.device.get_float_feature_bounds(name)
-            step = self.device.get_float_feature_increment(name)
+            get_increment = self.device.get_float_feature_increment
         else:
             return None
-        return NumericRange(low, high, step if step > 0 else None, unit or node.get_unit() or None)
+
+        from gi.repository import GLib
+
+        try:
+            increment = get_increment(name)
+        except GLib.Error as exc:
+            if not exc.matches(self.api.gc_error_quark(), self.api.GcError.PROPERTY_NOT_DEFINED):
+                raise
+            increment = None
+        step = increment if increment is not None and increment > 0 else None
+        return NumericRange(low, high, step, unit or node.get_unit() or None)
 
     def _choices(self, name: str) -> tuple[str, ...]:
         if not self._available(name):
@@ -430,14 +440,13 @@ class AravisDevice:
         if self._stream is None:
             self._transport_lock(0)
             return
-        stream = self._stream
         try:
             self.camera.stop_acquisition()
         finally:
-            self.statistics()
             try:
-                stream.stop_thread(True)
+                self.statistics()
             finally:
+                # Aravis stops the receive thread and releases its buffers when the stream is freed.
                 self._stream = None
                 self._transport_lock(0)
 

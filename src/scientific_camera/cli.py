@@ -43,6 +43,7 @@ def doctor(*, usb: bool = False) -> dict:
         "brew": shutil.which("brew"),
         "brew_prefix": None,
         "aravis_library": ctypes.util.find_library("aravis-0.8"),
+        "aravis_version": None,
         "GI_TYPELIB_PATH": os.environ.get("GI_TYPELIB_PATH"),
         "DYLD_LIBRARY_PATH": os.environ.get("DYLD_LIBRARY_PATH"),
         "arv_tool": shutil.which("arv-tool-0.8"),
@@ -62,9 +63,9 @@ def doctor(*, usb: bool = False) -> dict:
             report["brew_diagnostic"] = str(exc)
     try:
         api = load_aravis()
-        report["aravis_version"] = ".".join(
-            str(f()) for f in (api.get_major_version, api.get_minor_version, api.get_micro_version)
-        )
+        version_parts = ("get_major_version", "get_minor_version", "get_micro_version")
+        if all(hasattr(api, part) for part in version_parts):
+            report["aravis_version"] = ".".join(str(getattr(api, part)()) for part in version_parts)
         report["binding_signatures"] = {
             name: str(method.__doc__)
             for name, method in (

@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -34,6 +35,34 @@ def run(*args, expected=0):
 )
 def test_subcommand_help(command):
     assert "usage:" in run(command, "--help").stdout
+
+
+@pytest.mark.parametrize("version_methods", [False, True])
+def test_doctor_checks_aravis_even_without_version_symbols(monkeypatch, version_methods):
+    from scientific_camera import cli
+
+    def binding_method():
+        pass
+
+    api = SimpleNamespace(
+        Camera=SimpleNamespace(
+            create_stream=binding_method,
+            dup_available_enumerations_as_strings=binding_method,
+        ),
+        Buffer=SimpleNamespace(get_data=binding_method),
+    )
+    if version_methods:
+        api.get_major_version = lambda: 0
+        api.get_minor_version = lambda: 8
+        api.get_micro_version = lambda: 37
+
+    monkeypatch.setattr(cli, "load_aravis", lambda: api)
+    monkeypatch.setattr(cli.ctypes.util, "find_library", lambda _: None)
+    monkeypatch.setattr(cli.shutil, "which", lambda _: None)
+    monkeypatch.setattr(cli.AravisBackend, "discover", lambda self: [])
+    report = cli.doctor()
+    assert report["aravis_available"]
+    assert report["aravis_version"] == ("0.8.37" if version_methods else None)
 
 
 def test_cli_end_to_end_and_json(tmp_path):
