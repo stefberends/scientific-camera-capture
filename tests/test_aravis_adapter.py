@@ -1,5 +1,6 @@
 import sys
 import threading
+from sys import float_info
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -19,8 +20,18 @@ class BooleanNode:
     pass
 
 
-@pytest.mark.parametrize("kind", ["integer", "float"])
-@pytest.mark.parametrize("increment", ["present", "missing", "transport_error"])
+@pytest.mark.parametrize(
+    "kind, increment",
+    [
+        ("integer", "present"),
+        ("integer", "missing"),
+        ("integer", "transport_error"),
+        ("float", "present"),
+        ("float", "missing"),
+        ("float", "transport_error"),
+        ("float", "sentinel"),
+    ],
+)
 def test_aravis_feature_range_allows_missing_increment(monkeypatch, kind, increment):
     class FeatureError(Exception):
         pass
@@ -42,10 +53,10 @@ def test_aravis_feature_range_allows_missing_increment(monkeypatch, kind, increm
     device.device.get_feature.return_value = node
     getattr(device.device, f"get_{kind}_feature_bounds").return_value = (0, 20)
     getter = getattr(device.device, f"get_{kind}_feature_increment")
-    getter.return_value = 2
+    getter.return_value = float_info.min if increment == "sentinel" else 2
     error = FeatureError("increment lookup failed")
     error.matches = Mock(return_value=increment == "missing")
-    if increment != "present":
+    if increment in ("missing", "transport_error"):
         getter.side_effect = error
 
     if increment == "transport_error":
@@ -55,7 +66,7 @@ def test_aravis_feature_range_allows_missing_increment(monkeypatch, kind, increm
         step = 2 if increment == "present" else None
         assert device._range("Gain") == NumericRange(0, 20, step, "dB")
 
-    if increment != "present":
+    if increment in ("missing", "transport_error"):
         error.matches.assert_called_once_with(23, 0)
 
 

@@ -13,6 +13,7 @@ import threading
 import time
 from dataclasses import fields
 from pathlib import Path
+from sys import float_info
 
 from ..capabilities import SAMPLING_NODES, negotiate
 from ..errors import (
@@ -226,6 +227,9 @@ class AravisDevice:
         except GLib.Error as exc:
             if not exc.matches(self.api.gc_error_quark(), self.api.GcError.PROPERTY_NOT_DEFINED):
                 raise
+            increment = None
+        # Aravis also returns G_MINDOUBLE for a float feature with no increment.
+        if increment == float_info.min:
             increment = None
         step = increment if increment is not None and increment > 0 else None
         return NumericRange(low, high, step, unit or node.get_unit() or None)
