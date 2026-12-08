@@ -6,6 +6,15 @@ from dataclasses import fields, replace
 from .errors import ConfigurationError, UnsupportedFeatureError
 from .types import CameraCapabilities, CameraConfiguration
 
+SAMPLING_NODES = {
+    "binning_horizontal": "BinningHorizontal",
+    "binning_vertical": "BinningVertical",
+    "decimation_horizontal": "DecimationHorizontal",
+    "decimation_vertical": "DecimationVertical",
+    "reverse_x": "ReverseX",
+    "reverse_y": "ReverseY",
+}
+
 
 def negotiate(
     current: CameraConfiguration, requested: CameraConfiguration, caps: CameraCapabilities
@@ -14,6 +23,16 @@ def negotiate(
         value = getattr(requested, item.name)
         if value is None:
             continue
+        if item.name in SAMPLING_NODES:
+            node = SAMPLING_NODES[item.name]
+            if item.name in ("reverse_x", "reverse_y"):
+                if type(value) is not bool:
+                    raise ConfigurationError(f"{item.name} must be a boolean")
+            elif type(value) is not int or value < 1:
+                raise ConfigurationError(f"{item.name} must be a positive integer")
+            unchanged = node in caps.readonly_features and value == getattr(current, item.name)
+            if node not in caps.writable_features and not unchanged:
+                raise UnsupportedFeatureError(f"{node} is not writable")
         bound = getattr(caps, item.name, None)
         if item.name in (
             "width",

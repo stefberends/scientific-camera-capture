@@ -32,6 +32,14 @@ timestamps are not interchangeable without measured clock mapping. Frame arrival
 exposure time. Preserve association uncertainty and missing-frame reasons in experiment logs.
 Use stream snapshots during free run and idle `capture_single` only for independent acquisition.
 
+Aravis exposes optional GenICam sampling and orientation readback on `camera.configuration`.
+To change it, stop the stream and pass supported fields to `camera.configure(CameraConfiguration(...))`:
+`binning_horizontal`, `binning_vertical`, `decimation_horizontal`, `decimation_vertical`,
+`reverse_x` and `reverse_y`. Absent fields read back as `None`. Check the returned values and
+query fresh capabilities after changing sampling or offsets, since these can change the valid
+ROI limits. Successful transport buffers that disagree with the configured dimensions or the
+pixel format code read at stream start are marked incomplete.
+
 Future printer adapters belong in the consumer repository, wrapping the stable API. A camera
 failure should be caught and reported by that consumer; this library sends no motion commands.
 Legacy `snap/flush/set_exposure/set_gain/close` compatibility belongs in that adapter.

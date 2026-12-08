@@ -10,7 +10,8 @@ Identifiers are checked when supplied. Packing is never inferred from nominal bi
 | BayerRG8 | uint8 RGGB mosaic, optional uint16 RGB TIFF | 1 byte/sample |
 | BayerRG10p | uint16 RGGB mosaic, optional uint16 RGB TIFF | PFNC lsb-packed, 4 samples/5 bytes |
 | BayerRG12p | uint16 RGGB mosaic, optional uint16 RGB TIFF | PFNC lsb-packed, 2 samples/3 bytes |
-| BayerRG10g40IDS / BayerRG12g24IDS | original RAW only | distinct vendor grouped formats |
+| BayerRG12g24IDS | uint16 RGGB mosaic, optional uint16 RGB TIFF | IDS grouped, 2 samples/3 bytes |
+| BayerRG10g40IDS | original RAW only | vendor grouped layout |
 | Unknown | original RAW only | no assumptions |
 
 The standard `p` layouts follow [EMVA PFNC 2.4](https://www.emva.org/wp-content/uploads/GenICam_PFNC_2_4.pdf)
@@ -42,9 +43,13 @@ in CFA-preserving 2x2 blocks before demosaic. `last_image` is a disposable previ
 reports unsupported conversion. Preview skips are separate stats. Recording never waits
 for preview. TIFF export runs only when explicitly requested.
 
-IDS grouped conversion is disabled. Enabling it requires exact vendor packing specifications,
-tail/row fixtures, independent IDS peak/trusted golden files with provenance, sample-by-sample
-comparison and debayer orientation tests. No guessed decoder is supplied.
+`BayerRG12g24IDS` has the IDS peak IPL identifier `0x40000011`. Each three-byte group
+stores the high eight bits of the first and second samples, then both low nibbles.
+The low nibble of the third byte belongs to the first sample. The decoder requires even
+width and returns right-aligned 0–4095 values. The test vectors were checked against IDS
+peak IPL 1.18.0 conversion to unpacked `BayerRG12`, including a synthetic 4056 × 3040
+frame covering all 4096 sample values. Physical capture and CFA orientation on the IDS
+camera remain unverified. `BayerRG10g40IDS` remains available for original RAW export.
 
 Dependency licenses: original project MIT; separately installed Aravis LGPL-2.1-or-later;
 PyGObject LGPL-2.1-or-later; NumPy BSD-3-Clause (binary distributions may bundle additional

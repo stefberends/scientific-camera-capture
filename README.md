@@ -10,7 +10,7 @@ Version 0.1.0 is a pre-1.0 software MVP, not a hardware compatibility certificat
 | PFNC Mono8/16, BayerRG8/10p/12p, TIFF, preview | Tested with synthetic fixtures |
 | Aravis on macOS Intel / Apple Silicon | NOT HARDWARE VERIFIED |
 | IDS U3-38L1XLS-C / 18.2 fps | NOT TESTED |
-| IDS grouped Bayer conversion | Disabled pending independent fixtures |
+| IDS BayerRG12g24IDS conversion | Tested against IDS peak IPL with synthetic payloads |
 
 ```sh
 python3 -m venv .venv
@@ -61,5 +61,5 @@ Read [architecture/API](docs/architecture.md), [recording format](docs/recording
 Original code is MIT licensed. Aravis is a separately installed LGPL-2.1-or-later dependency.
 The library imports no printer repository or proprietary SDK binaries and performs no uploads
 or system permission changes. Hardware acceptance, 30-minute recording, both native Mac architectures,
-and independent IDS grouped decoding require physical validation before any v1.0 claim.
+and the IDS grouped capture path require physical validation before any v1.0 claim.
 

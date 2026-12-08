@@ -39,6 +39,6 @@ py.typed package the documentation/test fixtures and expose installed type infor
 saved benchmark reports and this status file provide reviewable validation evidence.
 
 Next step: install/verify a matched native Aravis/GI environment and attach a physical camera,
-then execute the compatibility checklist. Obtain independently sourced IDS grouped fixtures
-before enabling vendor decoding. This project does not claim reference-camera acceptance or
-completed v1.0 hardware hardening from simulator results.
+then execute the compatibility checklist. BayerRG12g24IDS decoding has subsequently been
+software-tested against IDS peak IPL. Reference-camera acceptance and hardware CFA orientation
+remain unverified.

@@ -1,7 +1,6 @@
-"""PFNC standard unpacking (not the older *Packed or IDS grouped layouts).
+"""Unpack registered PFNC and IDS images without scaling their samples.
 
-Bit layouts: EMVA PFNC 2.4, lsb-packed monochrome; packing repeats per complete group.
-Partial groups/tails are rejected; explicit per-row padding is supported.
+Packed layouts repeat per complete group. Explicit per-row padding is supported.
 """
 
 from ..errors import (
@@ -11,6 +10,7 @@ from ..errors import (
     UnsupportedFeatureError,
 )
 from ..types import Frame
+from .ids_grouped import decode_bayer_rg12g24
 from .registry import lookup
 
 
@@ -29,14 +29,26 @@ def decode(frame: Frame):
         raise UnsupportedFeatureError(f"no verified converter for {meta.pixel_format}; use RAW")
     if meta.pixel_format_code is not None and meta.pixel_format_code != spec.code:
         raise UnsupportedFeatureError("pixel name/code mismatch; refusing conversion")
+    if meta.width <= 0 or meta.height <= 0:
+        raise ConfigurationError("image dimensions must be positive")
     active = spec.row_bytes(meta.width)
     padding = meta.chunks.get("image_padding", [0, 0])
+    if (
+        not isinstance(padding, (list, tuple))
+        or len(padding) != 2
+        or any(type(value) is not int or value < 0 for value in padding)
+    ):
+        raise ConfigurationError("image padding must contain two nonnegative integers")
     if meta.chunks.get("raw_payload_includes_chunks") or padding[1]:
         raise UnsupportedFeatureError(
             "chunk payload/trailing image padding requires verified image extraction"
         )
     stride = meta.stride if meta.stride is not None else active + padding[0]
-    if stride < active or len(frame.payload) != stride * meta.height:
+    if (
+        stride < active
+        or ("image_padding" in meta.chunks and stride != active + padding[0])
+        or len(frame.payload) != stride * meta.height
+    ):
         raise ConfigurationError(
             "payload length/stride inconsistent with explicitly registered layout"
         )
@@ -63,4 +75,6 @@ def decode(frame: Frame):
         out[:, :, 0] = b0 | ((b1 & 15) << 8)
         out[:, :, 1] = (b1 >> 4) | (b2 << 4)
         return out.reshape(meta.height, meta.width)
+    if spec.packing == "ids_rg12g24":
+        return decode_bayer_rg12g24(rows)
     raise UnsupportedFeatureError(f"no converter for registered packing {spec.packing}")

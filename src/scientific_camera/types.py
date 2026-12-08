@@ -59,6 +59,12 @@ class CameraConfiguration:
     trigger_source: str | None = None
     trigger_selector: str | None = None
     trigger_activation: str | None = None
+    binning_horizontal: int | None = None
+    binning_vertical: int | None = None
+    decimation_horizontal: int | None = None
+    decimation_vertical: int | None = None
+    reverse_x: bool | None = None
+    reverse_y: bool | None = None
 
 
 @dataclass(frozen=True)
