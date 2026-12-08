@@ -79,6 +79,53 @@ def test_demosaic_orientation_dynamic_range_and_export(tmp_path):
     assert np.all(rgb[:, :, 0] == 240)
 
 
+def _reference_demosaic_rggb(mosaic):
+    """Direct 3x3 floating-point form of the bilinear RGGB interpolation, kept as the spec."""
+    height, width = mosaic.shape
+    result = np.empty((height, width, 3), dtype=np.uint16)
+    for channel, positions in enumerate((((0, 0),), ((0, 1), (1, 0)), ((1, 1),))):
+        mask = np.zeros((height, width), dtype=np.float64)
+        for y, x in positions:
+            mask[y::2, x::2] = 1
+        samples = np.pad(mosaic.astype(np.float64) * mask, 1, mode="symmetric")
+        padded_mask = np.pad(mask, 1, mode="symmetric")
+        total = np.zeros((height, width), dtype=np.float64)
+        weight = np.zeros_like(total)
+        for y, wy in enumerate((1, 2, 1)):
+            for x, wx in enumerate((1, 2, 1)):
+                total += wy * wx * samples[y : y + height, x : x + width]
+                weight += wy * wx * padded_mask[y : y + height, x : x + width]
+        values = np.rint(total / np.maximum(weight, 1))
+        result[:, :, channel] = np.where(mask, mosaic, values).astype(np.uint16)
+    return result
+
+
+@pytest.mark.parametrize("height", [2, 3, 4, 5, 8, 11])
+@pytest.mark.parametrize("width", [2, 3, 4, 7, 10])
+@pytest.mark.parametrize(("bits", "dtype"), [(1, np.uint16), (8, np.uint8), (16, np.uint16)])
+def test_demosaic_matches_reference_at_edges_and_ties(height, width, bits, dtype):
+    # 1-bit samples make half-way ties common; 16-bit samples exercise the full range.
+    rng = np.random.default_rng(height * 100 + width + bits)
+    for _ in range(5):
+        mosaic = rng.integers(0, 1 << bits, (height, width), dtype=dtype)
+        np.testing.assert_array_equal(demosaic_rggb(mosaic), _reference_demosaic_rggb(mosaic))
+
+
+def test_demosaic_accepts_wide_integers_and_views_but_rejects_out_of_range():
+    rng = np.random.default_rng(7)
+    wide = rng.integers(0, 4096, (37, 53), dtype=np.int64)
+    np.testing.assert_array_equal(demosaic_rggb(wide), _reference_demosaic_rggb(wide))
+    view = rng.integers(0, 4096, (40, 60), dtype=np.uint16)[3:, 5:]
+    np.testing.assert_array_equal(demosaic_rggb(view), _reference_demosaic_rggb(view))
+    for bad in (np.full((4, 4), -1, np.int32), np.full((4, 4), 65536, np.int32)):
+        with pytest.raises(ConfigurationError, match="0 to 65535"):
+            demosaic_rggb(bad)
+    with pytest.raises(ConfigurationError, match="0 to 65535"):
+        demosaic_rggb(np.zeros((4, 4), np.float32))
+    with pytest.raises(ConfigurationError, match="2x2"):
+        demosaic_rggb(np.zeros((1, 4), np.uint16))
+
+
 def test_preview_is_independent(manager, tmp_path):
     import time
 
