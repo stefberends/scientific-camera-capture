@@ -63,18 +63,26 @@ work requires measured GI copying/throughput limitations on an actual supported 
 
 ## Full-resolution Bayer conversion on macOS
 
-A live view that calls `demosaic_rggb()` at sensor resolution before resizing can
-spend several seconds converting each frame. The NumPy bilinear converter makes
-multiple passes over full-frame `float64` arrays for each RGB channel. At
-4056 × 3040, each such array takes about 94 MiB.
+A live view that calls `demosaic_rggb()` at sensor resolution before resizing pays
+for a full 12 MP demosaic on every frame. Earlier releases computed it as nine
+full-frame `float64` passes per RGB channel (about 94 MiB per array at 4056 × 3040)
+and took several seconds per frame. The converter now uses separable integer passes
+and interpolates only the samples each colour lacks. Its output is bit-identical to the
+previous implementation; `tests/test_pixel_formats.py` keeps the direct 3 × 3 form as a
+reference and compares them, including image edges and rounding ties.
 
-The table reports the median of three runs per input on an Intel Mac (macOS 15.8.3,
-Python 3.12.3, NumPy 2.5.5, SCC revision `2186735`).
+The table reports the median of three runs per input on an Intel Mac (Core i5-8257U,
+macOS 15.8.3, Python 3.12.3, NumPy 2.5.5).
 
-| Synthetic 4056 × 3040 Bayer input | Demosaic time per frame |
-| --- | ---: |
-| 8-bit samples (`uint8`) | 5.33 s |
-| 12-bit samples (`uint16`) | 5.04 s |
+| Synthetic 4056 × 3040 Bayer input | Before (`2186735`) | After |
+| --- | ---: | ---: |
+| 8-bit samples (`uint8`) | 5.33 s | 0.50 s |
+| 12-bit samples (`uint16`) | 5.04 s | 0.52 s |
+
+The before column comes from the original measurement. Running both implementations
+in one session on the same machine gave 3.4–4.2 s before and 0.50–0.65 s after.
+
+Half a second per frame is still too slow for a smooth full-resolution live view.
 
 These timings isolate conversion of samples already in memory. Measure camera and
 USB reception separately with `scicam camera-test --camera <id>`.
