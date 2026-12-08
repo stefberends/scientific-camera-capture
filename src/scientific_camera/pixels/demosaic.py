@@ -3,32 +3,96 @@
 from __future__ import annotations
 
 import threading
+from functools import reduce
+from operator import iadd
 
 from ..errors import CameraError, CaptureTimeoutError, ConfigurationError, UnsupportedFeatureError
 
+_KERNEL = (1, 2, 1)
+
 
 def demosaic_rggb(mosaic):
-    """Bilinear RGB in original sample units; no gamma/WB/black-level/colour matrix."""
+    """Bilinear RGB in original sample units; no gamma/WB/black-level/colour matrix.
+
+    Each missing sample is the [1 2 1] x [1 2 1] weighted mean of same-colour neighbours,
+    with edges mirrored (symmetric padding) and ties rounded half to even. Recorded
+    samples are copied unchanged.
+
+    The kernel and the per-colour CFA masks are separable, so the mean is computed as a
+    horizontal then a vertical integer pass. Each pass runs only on the 2 x 2 subgrid of
+    output sites that lack the colour, which avoids full-frame floating-point passes.
+    """
     import numpy as np
 
     height, width = mosaic.shape
     if height < 2 or width < 2:
         raise ConfigurationError("RGGB demosaic requires at least 2x2 samples")
+    if mosaic.dtype not in (np.uint8, np.uint16) and (
+        mosaic.dtype.kind not in "ui" or mosaic.min() < 0 or mosaic.max() > 0xFFFF
+    ):
+        raise ConfigurationError("RGGB demosaic requires integer samples from 0 to 65535")
+
+    # Sums reach 16 * 65535, exact in int32 and in float32 (below 2**24).
+    padded = np.pad(mosaic.astype(np.int32, copy=False), 1, mode="symmetric")
+    # Padded 0/1 masks of even and odd source indices along each axis.
+    row_masks = [np.pad(np.arange(height) % 2 == p, 1, mode="symmetric") for p in (0, 1)]
+    col_masks = [np.pad(np.arange(width) % 2 == p, 1, mode="symmetric") for p in (0, 1)]
+
+    def taps(mask, site_parity, count):
+        """Kernel taps for output indices of one parity: (padded offset, weights) pairs.
+
+        Taps whose mask is zero everywhere are dropped; constant masks become scalars.
+        """
+        result = []
+        for offset, k in enumerate(_KERNEL):
+            weights = k * mask[site_parity + offset :: 2][:count].astype(np.int32)
+            if weights.any():
+                uniform = np.all(weights == weights[0])
+                result.append((site_parity + offset, int(weights[0]) if uniform else weights))
+        return result
+
+    def tap_weight(mask, site_parity, count):
+        total = np.zeros(count, dtype=np.float32)
+        for _, weights in taps(mask, site_parity, count):
+            total += weights
+        return total
+
+    def horizontal(source_parity, site_parity):
+        """Column-masked [1 2 1] sums at columns of one parity, for every padded row."""
+        count = (width - site_parity + 1) // 2
+        terms = taps(col_masks[source_parity], site_parity, count)
+        return reduce(iadd, (padded[:, start::2][:, :count] * weights for start, weights in terms))
+
+    def vertical(rows, source_parity, site_parity):
+        count = (height - site_parity + 1) // 2
+        terms = taps(row_masks[source_parity], site_parity, count)
+        return reduce(iadd, (rows[start::2][:count] * np.reshape(w, (-1, 1)) for start, w in terms))
+
+    def weight(row_parity, col_parity, site_y, site_x):
+        return np.outer(
+            tap_weight(row_masks[row_parity], site_y, (height - site_y + 1) // 2),
+            tap_weight(col_masks[col_parity], site_x, (width - site_x + 1) // 2),
+        )
+
     result = np.empty((height, width, 3), dtype=np.uint16)
-    for channel, positions in enumerate((((0, 0),), ((0, 1), (1, 0)), ((1, 1),))):
-        mask = np.zeros((height, width), dtype=np.float64)
-        for y, x in positions:
-            mask[y::2, x::2] = 1
-        samples = np.pad(mosaic.astype(np.float64) * mask, 1, mode="symmetric")
-        padded_mask = np.pad(mask, 1, mode="symmetric")
-        total = np.zeros((height, width), dtype=np.float64)
-        weight = np.zeros_like(total)
-        for y, wy in enumerate((1, 2, 1)):
-            for x, wx in enumerate((1, 2, 1)):
-                total += wy * wx * samples[y : y + height, x : x + width]
-                weight += wy * wx * padded_mask[y : y + height, x : x + width]
-        values = np.rint(total / np.maximum(weight, 1))
-        result[:, :, channel] = np.where(mask, mosaic, values).astype(np.uint16)
+    rows = {(cols, x): horizontal(cols, x) for cols in (0, 1) for x in (0, 1)}
+    # Colour c occupies rows/columns of these parities: one separable term, or two for green.
+    layouts = (((0, 0),), ((0, 1), (1, 0)), ((1, 1),))
+    for channel, layout in enumerate(layouts):
+        for site_y in (0, 1):
+            for site_x in (0, 1):
+                site = result[site_y::2, site_x::2, channel]
+                if (site_y, site_x) in layout:
+                    site[...] = mosaic[site_y::2, site_x::2]
+                    continue
+                total = reduce(iadd, (vertical(rows[c, site_x], r, site_y) for r, c in layout))
+                denominator = reduce(iadd, (weight(r, c, site_y, site_x) for r, c in layout))
+                # Exact enough: a quotient that is not a tie lies at least 1/32 from a
+                # half-integer, while float32 error below 65536 is under 1/256. Ties are
+                # exact in float32, so rint rounds them to even like the exact quotient.
+                quotient = total.astype(np.float32)
+                quotient /= np.maximum(denominator, 1)
+                site[...] = np.rint(quotient, out=quotient)
     return result
 
 

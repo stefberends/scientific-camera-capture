@@ -60,3 +60,54 @@ full-resolution buffers blindly. Defaults are 4 native buffers with 128 MiB cap,
 
 No C/Rust acceleration was added: the software path is profiled first, and native bridge
 work requires measured GI copying/throughput limitations on an actual supported machine.
+
+## Full-resolution Bayer conversion on macOS
+
+A live view that calls `demosaic_rggb()` at sensor resolution before resizing pays
+for a full 12 MP demosaic on every frame. Earlier releases computed it as nine
+full-frame `float64` passes per RGB channel (about 94 MiB per array at 4056 × 3040)
+and took several seconds per frame. The converter now uses separable integer passes
+and interpolates only the samples each colour lacks. Its output is bit-identical to the
+previous implementation; `tests/test_pixel_formats.py` keeps the direct 3 × 3 form as a
+reference and compares them, including image edges and rounding ties.
+
+The table reports the median of three runs per input on an Intel Mac (Core i5-8257U,
+macOS 15.8.3, Python 3.12.3, NumPy 2.5.5).
+
+| Synthetic 4056 × 3040 Bayer input | Before (`2186735`) | After |
+| --- | ---: | ---: |
+| 8-bit samples (`uint8`) | 5.33 s | 0.50 s |
+| 12-bit samples (`uint16`) | 5.04 s | 0.52 s |
+
+The before column comes from the original measurement. Running both implementations
+in one session on the same machine gave 3.4–4.2 s before and 0.50–0.65 s after.
+
+Half a second per frame is still too slow for a smooth full-resolution live view.
+
+These timings isolate conversion of samples already in memory. Measure camera and
+USB reception separately with `scicam camera-test --camera <id>`.
+
+For live views, follow [`PreviewWorker`](../src/scientific_camera/pixels/demosaic.py)
+and downsample in whole 2 × 2 Bayer blocks before demosaicing to preserve the RGGB
+pattern. Use full-resolution frames for recording, export and measurements.
+
+Run this example in the environment that runs your application.
+
+```python
+from statistics import median
+from time import perf_counter
+
+import numpy as np
+from scientific_camera.pixels.demosaic import demosaic_rggb
+
+rng = np.random.default_rng(42)
+for bits, dtype in ((8, np.uint8), (12, np.uint16)):
+    samples = rng.integers(0, 1 << bits, (3040, 4056), dtype=dtype)
+    elapsed = []
+    for _ in range(3):
+        started = perf_counter()
+        rgb = demosaic_rggb(samples)
+        elapsed.append(perf_counter() - started)
+        del rgb
+    print(f"{bits}-bit: {median(elapsed):.2f} s per frame")
+```
