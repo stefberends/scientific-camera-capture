@@ -60,3 +60,46 @@ full-resolution buffers blindly. Defaults are 4 native buffers with 128 MiB cap,
 
 No C/Rust acceleration was added: the software path is profiled first, and native bridge
 work requires measured GI copying/throughput limitations on an actual supported machine.
+
+## Full-resolution Bayer conversion on macOS
+
+A live view that calls `demosaic_rggb()` at sensor resolution before resizing can
+spend several seconds converting each frame. The NumPy bilinear converter makes
+multiple passes over full-frame `float64` arrays for each RGB channel. At
+4056 × 3040, each such array takes about 94 MiB.
+
+The table reports the median of three runs per input on an Intel Mac (macOS 15.8.3,
+Python 3.12.3, NumPy 2.5.5, SCC revision `2186735`).
+
+| Synthetic 4056 × 3040 Bayer input | Demosaic time per frame |
+| --- | ---: |
+| 8-bit samples (`uint8`) | 5.33 s |
+| 12-bit samples (`uint16`) | 5.04 s |
+
+These timings isolate conversion of samples already in memory. Measure camera and
+USB reception separately with `scicam camera-test --camera <id>`.
+
+For live views, follow [`PreviewWorker`](../src/scientific_camera/pixels/demosaic.py)
+and downsample in whole 2 × 2 Bayer blocks before demosaicing to preserve the RGGB
+pattern. Use full-resolution frames for recording, export and measurements.
+
+Run this example in the environment that runs your application.
+
+```python
+from statistics import median
+from time import perf_counter
+
+import numpy as np
+from scientific_camera.pixels.demosaic import demosaic_rggb
+
+rng = np.random.default_rng(42)
+for bits, dtype in ((8, np.uint8), (12, np.uint16)):
+    samples = rng.integers(0, 1 << bits, (3040, 4056), dtype=dtype)
+    elapsed = []
+    for _ in range(3):
+        started = perf_counter()
+        rgb = demosaic_rggb(samples)
+        elapsed.append(perf_counter() - started)
+        del rgb
+    print(f"{bits}-bit: {median(elapsed):.2f} s per frame")
+```
